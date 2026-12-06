@@ -13,10 +13,12 @@
   /* 색·모양은 토스 디자인 시스템(TDS)의 공개된 색 단계와 컴포넌트 모양을 참고했습니다. 토스의 이름·로고·전용 글꼴은 쓰지 않습니다. */
   :root{ --bg:#f2f4f6; --card:#fff; --ink:#191f28; --ink2:#4e5968; --muted:#8b95a1; --line:#e5e8eb; --soft:#f2f4f6; --soft2:#f9fafb;
     --accent:#3182f6; --accent-press:#2272eb; --accent-weak:#e8f3ff; --on-accent:#fff;
-    --ok:#03b26c; --ok-weak:#e3f7ee; --warn:#dd7d02; --warn-weak:#fff3e0; --bad:#f04452; --bad-weak:#ffecee; }
+    --ok:#03b26c; --ok-weak:#e3f7ee; --warn:#dd7d02; --warn-weak:#fff3e0; --bad:#f04452; --bad-weak:#ffecee;
+    --dim:#6b7684; --bad-ink:#d22030; }
   @media (prefers-color-scheme: dark){ :root{ --bg:#17171c; --card:#202027; --ink:#e4e4e5; --ink2:#c3c3c6; --muted:#9e9ea4; --line:#2c2c35; --soft:#2c2c35; --soft2:#26262e;
     --accent:#4593fc; --accent-press:#3182f6; --accent-weak:#1f2d44; --on-accent:#fff;
-    --ok:#15c47e; --ok-weak:#17352a; --warn:#ffa927; --warn-weak:#3a2c14; --bad:#f66570; --bad-weak:#3c1f22; } }
+    --ok:#15c47e; --ok-weak:#17352a; --warn:#ffa927; --warn-weak:#3a2c14; --bad:#f66570; --bad-weak:#3c1f22;
+    --dim:#8d8d96; --bad-ink:#f66570; } }
   :root{ --r-card:20px; --r-field:12px; }
   *{box-sizing:border-box}
   html,body{height:100%}
@@ -54,7 +56,10 @@
   /* 낸 사람을 위에, 안 낸 사람을 아래에 묶습니다. 묶음 안에서는 별칭 순서 그대로입니다 */
   nav .grp{margin:0;padding:12px 16px 4px;font-size:12.5px;font-weight:600;color:var(--muted)}
   nav .grp ~ .grp{margin-top:8px;border-top:1px solid var(--line)}
-  nav button.none .nm{color:var(--ink2);font-weight:500}
+  /* 안 낸 사람: 묶음 이름과 줄의 작은 글씨는 빨강(--bad-ink), 이름은 한 단계 옅게(--dim). 고른 줄의 이름은 다른 줄처럼 강조색 */
+  nav .grp.none{color:var(--bad-ink);font-weight:700}
+  nav button.none .sm{color:var(--bad-ink);font-weight:600}
+  nav button.none:not([aria-current="true"]) .nm{color:var(--dim);font-weight:500}
   .view{display:grid;grid-template-rows:auto auto 1fr;min-width:0;overflow:hidden}
   .vbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:16px 20px 10px}
   .vbar h2{font-size:22px;margin:0 6px 0 0;font-weight:700}
@@ -336,7 +341,7 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
   function renderList() {
     const A = ordered(), n = A.filter(sent).length;
     const row = s => `<button data-sid="${esc(s.id)}" aria-current="${s.id === st.sid}"${sent(s) ? "" : ' class="none"'}><span class="nm">${esc(who(s))}</span><span class="sm">${prof && roster[s.id] ? esc(s.id) + " · " : ""}${esc(summary(s))}</span></button>`;
-    $("list").innerHTML = A.length ? (n ? `<p class="grp">제출 ${n}명</p>` : "") + A.slice(0, n).map(row).join("") + (A.length > n ? `<p class="grp">미제출 ${A.length - n}명</p>` : "") + A.slice(n).map(row).join("")
+    $("list").innerHTML = A.length ? (n ? `<p class="grp">제출 ${n}명</p>` : "") + A.slice(0, n).map(row).join("") + (A.length > n ? `<p class="grp none">미제출 ${A.length - n}명</p>` : "") + A.slice(n).map(row).join("")
       : `<p class="note" style="margin:12px">아직 등록된 제출 링크가 없습니다.</p>`;
     // 고른 사람이 목록 밖에 있으면 목록만 밀어 보이게 합니다(페이지는 움직이지 않음).
     const L = $("list"), cur = L.querySelector('[aria-current="true"]');
