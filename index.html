@@ -45,12 +45,16 @@
   body.prof main{grid-template-columns:240px minmax(0,1fr) 410px}
   nav,.view,aside{background:var(--card);border-radius:20px;min-height:0}
   nav{overflow:auto;padding:8px}
-  nav button{display:block;width:100%;text-align:left;border:0;background:transparent;padding:12px 14px;border-radius:12px}
+  nav button{display:block;width:100%;text-align:left;border:0;background:transparent;padding:12px 16px;border-radius:12px}
   nav button:hover{background:var(--soft2)}
   nav button[aria-current="true"]{background:var(--accent-weak)}
   nav button[aria-current="true"] .nm{color:var(--accent)}
   nav .nm{font-weight:600;font-size:15px}
   nav .sm{display:block;font-size:12.5px;color:var(--muted);margin-top:1px}
+  /* 낸 사람을 위에, 안 낸 사람을 아래에 묶습니다. 묶음 안에서는 별칭 순서 그대로입니다 */
+  nav .grp{margin:0;padding:12px 16px 4px;font-size:12.5px;font-weight:600;color:var(--muted)}
+  nav .grp ~ .grp{margin-top:8px;border-top:1px solid var(--line)}
+  nav button.none .nm{color:var(--ink2);font-weight:500}
   .view{display:grid;grid-template-rows:auto auto 1fr;min-width:0;overflow:hidden}
   .vbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:16px 20px 10px}
   .vbar h2{font-size:22px;margin:0 6px 0 0;font-weight:700}
@@ -133,6 +137,8 @@
     main, body.prof main{grid-template-columns:1fr}
     nav{display:flex;overflow-x:auto}
     nav button{width:auto;white-space:nowrap}
+    nav .grp{flex:none;align-self:center;white-space:nowrap;padding:0 16px}
+    nav .grp ~ .grp{margin-top:0;border-top:0;border-left:1px solid var(--line)}
     .stage{height:70vh}
     .total{bottom:0}
   }
@@ -210,6 +216,9 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
   const student = () => all().find(s => s.id === st.sid);
   const who = s => prof && roster[s.id] ? `${roster[s.id].name} · ${roster[s.id].no}` : (s.label || s.id);
   const links = (s, task) => ((s && s.links) || []).filter(l => l.task === task);
+  // 보고 있는 과제에 링크를 낸 사람과 안 낸 사람. 왼쪽 목록과 앞뒤 이동은 낸 사람 먼저, 내려받는 표는 별칭 순서 그대로입니다.
+  const sent = s => links(s, st.task).length > 0;
+  const ordered = () => { const A = all(); return A.filter(sent).concat(A.filter(s => !sent(s))); };
   const statusOf = url => (LS.links[url] && LS.links[url].status) || "unknown";
   const span = task => { const W = R[task] || R.w10 || {}, a = W.from || 1, b = W.to || W.numbers || 46; return Array.from({ length: b - a + 1 }, (_, i) => a + i); };
   const numList = l => l.numbered === true ? span(l.task) : Array.isArray(l.numbered) ? l.numbered : null;
@@ -255,7 +264,7 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
     S = j.students || []; LS = j.linkStatus || { links: {} };
     canProf = j.role === "교수자"; roster = j.roster || {}; store = j.grades || {};
     $("mode").hidden = !canProf; setProf(canProf);
-    if (!student()) { st.sid = S[0] && S[0].id; st.link = 0; st.num = null; }
+    if (!student()) { const first = ordered()[0]; st.sid = first && first.id; st.link = 0; st.num = null; }
     if (st.link >= links(student(), st.task).length) { st.link = 0; st.num = null; }
     $("gate").hidden = true; $("app").hidden = false; settle();
     setSync(canProf ? "불러옴" : ""); go();
@@ -325,8 +334,15 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
 
   /* ── 왼쪽: 수강생 ── */
   function renderList() {
-    $("list").innerHTML = all().map(s => `<button data-sid="${esc(s.id)}" aria-current="${s.id === st.sid}"><span class="nm">${esc(who(s))}</span><span class="sm">${prof && roster[s.id] ? esc(s.id) + " · " : ""}${esc(summary(s))}</span></button>`).join("") ||
-      `<p class="note" style="margin:12px">아직 등록된 제출 링크가 없습니다.</p>`;
+    const A = ordered(), n = A.filter(sent).length;
+    const row = s => `<button data-sid="${esc(s.id)}" aria-current="${s.id === st.sid}"${sent(s) ? "" : ' class="none"'}><span class="nm">${esc(who(s))}</span><span class="sm">${prof && roster[s.id] ? esc(s.id) + " · " : ""}${esc(summary(s))}</span></button>`;
+    $("list").innerHTML = A.length ? (n ? `<p class="grp">제출 ${n}명</p>` : "") + A.slice(0, n).map(row).join("") + (A.length > n ? `<p class="grp">미제출 ${A.length - n}명</p>` : "") + A.slice(n).map(row).join("")
+      : `<p class="note" style="margin:12px">아직 등록된 제출 링크가 없습니다.</p>`;
+    // 고른 사람이 목록 밖에 있으면 목록만 밀어 보이게 합니다(페이지는 움직이지 않음).
+    const L = $("list"), cur = L.querySelector('[aria-current="true"]');
+    if (cur) { const a = cur.getBoundingClientRect(), b = L.getBoundingClientRect();
+      if (a.top < b.top) L.scrollTop -= b.top - a.top; else if (a.bottom > b.bottom) L.scrollTop += a.bottom - b.bottom;
+      if (a.left < b.left) L.scrollLeft -= b.left - a.left; else if (a.right > b.right) L.scrollLeft += a.right - b.right; }
   }
 
   /* ── 가운데: 결과물 보기 ── */
@@ -488,7 +504,7 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
   function go() { renderHeader(); renderList(); renderView(); renderPanel(); }
   function renderHeader() {
     $("taskSeg").innerHTML = TASKS.map(([v, t]) => `<button data-task="${v}" aria-pressed="${st.task === v}">${t}</button>`).join("");
-    $("meta").textContent = `${all().length}명 · 링크 점검 ${LS.checkedAt || "전"}`;
+    $("meta").textContent = `${all().length}명 중 ${all().filter(sent).length}명 제출 · 링크 점검 ${LS.checkedAt || "전"}`;
   }
   const pick = sid => { st.sid = sid; st.link = 0; st.num = null; go(); };
   $("taskSeg").addEventListener("click", e => { const b = e.target.closest("[data-task]"); if (!b) return; st.task = b.dataset.task; st.link = 0; st.num = null; go(); });
@@ -499,7 +515,7 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
     if (a) { st.link = +a.dataset.link; st.num = null; renderView(); }
     else if (n) { st.num = n.dataset.num ? +n.dataset.num : null; renderView(); }
   });
-  const step = d => { const A = all(), i = A.findIndex(s => s.id === st.sid), j = Math.min(A.length - 1, Math.max(0, i + d)); if (A[j] && j !== i) pick(A[j].id); };
+  const step = d => { const A = ordered(), i = A.findIndex(s => s.id === st.sid), j = Math.min(A.length - 1, Math.max(0, i + d)); if (A[j] && j !== i) pick(A[j].id); };
   $("prev").onclick = () => step(-1); $("next").onclick = () => step(1);
 
   /* ── 내려받기 ── */
