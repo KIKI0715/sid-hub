@@ -281,7 +281,9 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
     peerBusy = true; peerErr = ""; if (st.task === "peer") go();
     try {
       const j = await api({ action: "peerAdmin" });
-      peer = { closed: !!j.closed, items: j.items || [], people: j.people || [], rows: (j.rows || []).map(r => ({ from: r.from, to: r.to, scores: (r.scores || []).map(Number), memo: String(r.memo || ""), t: String(r.t || "") })) };
+      // 명단에서 빠진 사람(청강 등)이 준 줄과 받은 줄은 세지 않습니다. 시트의 줄은 그대로 남아 있습니다.
+      const P = j.people || [], inList = c => P.some(p => p.code === c);
+      peer = { closed: !!j.closed, items: j.items || [], people: P, rows: (j.rows || []).filter(r => inList(r.from) && inList(r.to)).map(r => ({ from: r.from, to: r.to, scores: (r.scores || []).map(Number), memo: String(r.memo || ""), t: String(r.t || "") })) };
       peerAt = new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
     } catch (e) { peerErr = e.message || "불러오지 못했습니다."; }
     peerBusy = false; if (st.task === "peer") go();
