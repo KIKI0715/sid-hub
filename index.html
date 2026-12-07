@@ -113,6 +113,25 @@
   .grid46 button[data-v="ok"]{background:var(--ok);color:#fff}
   .grid46 button[data-v="bad"]{background:var(--bad);color:#fff}
   .legend{font-size:12.5px;color:var(--muted);margin:4px 0 0}
+  /* 동료 평가: 결과물 대신 그 사람이 준 평가와 받은 평가를 표로 보여 주는 자리 */
+  .stage .sheet{position:absolute;inset:0;overflow:auto;background:var(--card);padding:4px 20px 32px}
+  .facts{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:8px;margin:0 0 20px}
+  .facts div{background:var(--soft2);border-radius:var(--r-field);padding:12px}
+  .facts dt{font-size:12.5px;font-weight:600;color:var(--muted)}
+  .facts dd{margin:4px 0 0;font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
+  .facts dd small{font-size:12.5px;font-weight:600;color:var(--muted)}
+  .pv{width:100%;border-collapse:collapse;font-size:14px}
+  .pv th,.pv td{padding:12px 8px;border-top:1px solid var(--line);text-align:left;vertical-align:top}
+  .pv thead th{border-top:0;font-size:12.5px;font-weight:600;color:var(--muted);white-space:nowrap}
+  .pv .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .pv .who{font-weight:600;white-space:nowrap}
+  .pv .who small{display:block;font-size:12.5px;font-weight:400;color:var(--muted)}
+  .pv .memo{min-width:200px;color:var(--ink2);white-space:pre-wrap}
+  .pv .memo.none{color:var(--muted)}
+  .pv tfoot td{font-weight:700}
+  .sheet .rest{margin:16px 0 0;font-size:13px;color:var(--ink2)}
+  .sheet .rest b{color:var(--bad-ink)}
+  .btn[disabled],.score input[disabled],textarea[disabled]{opacity:.5;cursor:default}
   dialog{border:0;border-radius:20px;background:var(--card);color:var(--ink);padding:24px;width:min(380px,92vw);box-shadow:0 12px 40px rgba(0,0,0,.2)}
   dialog::backdrop{background:rgba(0,0,0,.4)}
   dialog h3{margin:0 0 6px;font-size:20px;font-weight:700}
@@ -189,7 +208,7 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
   </main>
 </div>
 <script src="config.js?v=20261120a"></script>
-<script src="rubric.js?v=20261121a"></script>
+<script src="rubric.js?v=20261207a"></script>
 <script>
 (() => {
   const CFG = window.HUB_CONFIG || {};
@@ -198,7 +217,8 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
   const ENDPOINT = (LOCAL && new URLSearchParams(location.search).get("api")) || CFG.endpoint || "";
   let S = [], LS = { links: {} };
   const R = window.RUBRIC || {};
-  const TASKS = [["w10", "10주차 과제"], ["w11", "11주차 과제"], ["plan", "기말 기획서"], ["final", "기말과제"]];
+  const TASKS = [["w10", "10주차 과제"], ["w11", "11주차 과제"], ["plan", "기말 기획서"], ["final", "기말과제"], ["peer", "동료 평가"]];
+  const OLD_SAVE = ["final", "plan", "w10", "w11"];   // 비공개 저장소가 목록을 알려 주지 않으면(예전 버전) 이 과제만 저장됩니다
   const KEY_LOCAL = "si-hub-v2-judgement", KEY_TOKEN = "si-hub-token";
   const BOOT = Date.now().toString(36);   // 이 화면을 연 시각. 같은 곳에 올려 둔 사본을 새로 받을 때 씁니다.
   const $ = id => document.getElementById(id);
@@ -208,7 +228,9 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
 
   /* ── 상태 ── */
   // prof = 이름·학번과 판단 칸을 보이는 중인지. canProf = 이 계정이 그럴 수 있는지(역할이 교수자).
-  let prof = false, canProf = false, token = "", roster = {}, store = {};
+  let prof = false, canProf = false, token = "", roster = {}, store = {}, saveTasks = OLD_SAVE;
+  // 동료 평가 내용. 교수자 계정이 "동료 평가"를 고를 때만 받아 옵니다. 학생 평가 화면과 같은 자료를 읽기만 합니다.
+  let peer = null, peerErr = "", peerAt = "", peerBusy = false;
   const st = { task: "w10", sid: null, link: 0, num: null, width: "fit" };
   // 보던 자리(과제·별칭·탭)를 이 탭에만 적어 둡니다. 결과물을 열었다가 돌아와도 같은 자리로 옵니다. 이름·점수는 적지 않습니다.
   const KEY_VIEW = "si-hub-view";
@@ -222,13 +244,48 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
   const who = s => prof && roster[s.id] ? `${roster[s.id].name} · ${roster[s.id].no}` : (s.label || s.id);
   const links = (s, task) => ((s && s.links) || []).filter(l => l.task === task);
   // 보고 있는 과제에 링크를 낸 사람과 안 낸 사람. 왼쪽 목록과 앞뒤 이동은 낸 사람 먼저, 내려받는 표는 별칭 순서 그대로입니다.
-  const sent = s => links(s, st.task).length > 0;
+  // 동료 평가에서는 "평가를 한 사람"이 낸 사람입니다. 자료를 받기 전이거나 교수자 모드가 꺼져 있으면 나누지 않습니다.
+  const sent = s => st.task === "peer" ? (!prof || !peer || gave(s.id).length > 0) : links(s, st.task).length > 0;
   const ordered = () => { const A = all(); return A.filter(sent).concat(A.filter(s => !sent(s))); };
   const statusOf = url => (LS.links[url] && LS.links[url].status) || "unknown";
   const span = task => { const W = R[task] || R.w10 || {}, a = W.from || 1, b = W.to || W.numbers || 46; return Array.from({ length: b - a + 1 }, (_, i) => a + i); };
   const numList = l => l.numbered === true ? span(l.task) : Array.isArray(l.numbered) ? l.numbered : null;
   const num = v => { const n = parseFloat(v); return isFinite(n) ? n : 0; };
   const rec = (sid, task) => { store[sid] = store[sid] || {}; return store[sid][task] = store[sid][task] || {}; };
+
+  /* ── 동료 평가 셈 (세기만 합니다. 성실한지 아닌지는 판정하지 않습니다) ── */
+  const r2 = v => Math.round(v * 100) / 100;
+  const pSum = r => r.scores.reduce((a, v) => a + (isFinite(v) ? v : 0), 0);
+  const pMax = () => peer.items.reduce((a, it) => a + it.max, 0);
+  const gave = id => peer ? peer.rows.filter(r => r.from === id) : [];
+  const got = id => peer ? peer.rows.filter(r => r.to === id) : [];
+  const pMan = code => peer.people.find(p => p.code === code);
+  const pName = code => { const p = pMan(code); return p && p.name ? p.name : code; };
+  const pTeam = code => (pMan(code) || {}).group || "";
+  const pOrder = (a, b) => (parseInt(pTeam(a), 10) || 99) - (parseInt(pTeam(b), 10) || 99) || a.localeCompare(b);
+  const pOthers = id => peer.people.filter(p => p.code !== id).length;   // 자기를 뺀 평가 대상 수
+  function pGave(id) {
+    const G = gave(id), memos = G.map(r => r.memo.trim()).filter(Boolean), tot = G.map(pSum), ts = G.map(r => r.t).filter(Boolean).sort();
+    return { n: G.length, of: pOthers(id), memos: memos.length, len: memos.length ? Math.round(memos.reduce((a, m) => a + m.length, 0) / memos.length) : "",
+      avg: tot.length ? r2(tot.reduce((a, v) => a + v, 0) / tot.length) : "", min: tot.length ? Math.min(...tot) : "", max: tot.length ? Math.max(...tot) : "",
+      kinds: tot.length ? new Set(tot).size : "", first: ts[0] || "", last: ts[ts.length - 1] || "" };
+  }
+  function pGot(id) {
+    const G = got(id);
+    return { n: G.length, of: pOthers(id), memos: G.filter(r => r.memo.trim()).length,
+      avg: peer.items.map((it, k) => G.length ? r2(G.reduce((a, r) => a + (isFinite(r.scores[k]) ? r.scores[k] : 0), 0) / G.length) : ""),
+      sum: G.length ? r2(G.reduce((a, r) => a + pSum(r), 0) / G.length) : "" };
+  }
+  async function loadPeer(force) {
+    if (!canProf || peerBusy || (peer && !force)) return;
+    peerBusy = true; peerErr = ""; if (st.task === "peer") go();
+    try {
+      const j = await api({ action: "peerAdmin" });
+      peer = { closed: !!j.closed, items: j.items || [], people: j.people || [], rows: (j.rows || []).map(r => ({ from: r.from, to: r.to, scores: (r.scores || []).map(Number), memo: String(r.memo || ""), t: String(r.t || "") })) };
+      peerAt = new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+    } catch (e) { peerErr = e.message || "불러오지 못했습니다."; }
+    peerBusy = false; if (st.task === "peer") go();
+  }
 
   /* ── 비공개 저장소 (config.js 의 endpoint). 로그인해서 받은 출입증으로만 읽고 씁니다 ── */
   async function call(body) {
@@ -268,9 +325,11 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
     const j = pre || await api({ action: "hub" });
     S = j.students || []; LS = j.linkStatus || { links: {} };
     canProf = j.role === "교수자"; roster = j.roster || {}; store = j.grades || {};
+    saveTasks = Array.isArray(j.tasks) ? j.tasks : OLD_SAVE;
     $("mode").hidden = !canProf; setProf(canProf);
+    if (st.task === "peer" && !canProf) { st.task = "w10"; st.link = 0; st.num = null; }
     if (!student()) { const first = ordered()[0]; st.sid = first && first.id; st.link = 0; st.num = null; }
-    if (st.link >= links(student(), st.task).length) { st.link = 0; st.num = null; }
+    if (st.link >= (st.task === "peer" ? 2 : links(student(), st.task).length)) { st.link = 0; st.num = null; }
     $("gate").hidden = true; $("app").hidden = false; settle();
     setSync(canProf ? "불러옴" : ""); go();
     if (canProf) adopt();
@@ -278,6 +337,7 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
   function signOut(msg) {
     token = ""; forget(); dirty.clear(); clearTimeout(timer);
     S = []; LS = { links: {} }; roster = {}; store = {}; canProf = false; setProf(false);
+    peer = null; peerErr = ""; peerAt = ""; saveTasks = OLD_SAVE;
     $("list").innerHTML = ""; $("vbar").innerHTML = ""; $("tabs").innerHTML = ""; $("stage").innerHTML = ""; $("panel").innerHTML = "";
     $("app").hidden = true; $("gate").hidden = false; settle(); $("gateErr").textContent = msg || ""; $("gateOk").disabled = !ENDPOINT;
   }
@@ -328,6 +388,11 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
     return { met: G.reduce((a, g) => a + planMet(g, r), 0), size: G.reduce((a, g) => a + planSize(g), 0) };
   }
   function summary(s) {
+    if (st.task === "peer") {
+      if (!prof) return ""; if (!peer) return peerBusy ? "불러오는 중" : "";
+      const f = pGave(s.id), sc = ((store[s.id] || {}).peer || {}).score;
+      return `평가 ${f.n}/${f.of} · 코멘트 ${f.memos}` + (sc !== undefined && sc !== "" ? ` · ${sc}점` : "");
+    }
     const n = links(s, st.task).length, base = n ? `링크 ${n}개` : "링크 없음";
     if (!prof) return base;
     const r = (store[s.id] || {})[st.task] || {};
@@ -339,9 +404,9 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
 
   /* ── 왼쪽: 수강생 ── */
   function renderList() {
-    const A = ordered(), n = A.filter(sent).length;
+    const A = ordered(), n = A.filter(sent).length, pv = st.task === "peer", split = !pv || (prof && peer);
     const row = s => `<button data-sid="${esc(s.id)}" aria-current="${s.id === st.sid}"${sent(s) ? "" : ' class="none"'}><span class="nm">${esc(who(s))}</span><span class="sm">${prof && roster[s.id] ? esc(s.id) + " · " : ""}${esc(summary(s))}</span></button>`;
-    $("list").innerHTML = A.length ? (n ? `<p class="grp">제출 ${n}명</p>` : "") + A.slice(0, n).map(row).join("") + (A.length > n ? `<p class="grp none">미제출 ${A.length - n}명</p>` : "") + A.slice(n).map(row).join("")
+    $("list").innerHTML = A.length ? (n && split ? `<p class="grp">${pv ? "평가함" : "제출"} ${n}명</p>` : "") + A.slice(0, n).map(row).join("") + (A.length > n ? `<p class="grp none">${pv ? "평가 안 함" : "미제출"} ${A.length - n}명</p>` : "") + A.slice(n).map(row).join("")
       : `<p class="note" style="margin:12px">아직 등록된 제출 링크가 없습니다.</p>`;
     // 고른 사람이 목록 밖에 있으면 목록만 밀어 보이게 합니다(페이지는 움직이지 않음).
     const L = $("list"), cur = L.querySelector('[aria-current="true"]');
@@ -358,7 +423,37 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
     // 번호별 주소 모양. 기본은 주소 뒤에 /01. 다르면 시트의 "번호 주소 모양" 칸에 #/{nn} 처럼 적습니다({nn}=01, {n}=1).
     return l.url.replace(/\/+$/, "") + (l.pattern || "/{nn}").replace("{nn}", pad(st.num)).replace("{n}", st.num);
   }
+  /* 동료 평가: 그 사람이 준 평가(성실도를 볼 자료)와 받은 평가(결과)를 표로 보여 줍니다 */
+  const fact = (k, v, unit) => `<div><dt>${esc(k)}</dt><dd>${v === "" ? "없음" : esc(v)}${v !== "" && unit ? ` <small>${esc(unit)}</small>` : ""}</dd></div>`;
+  const when = t => t ? t.slice(5, 16) : "";
+  function peerTable(rows, other, head) {
+    const I = peer.items;
+    return `<table class="pv"><thead><tr><th>${head}</th>${I.map(it => `<th class="n">${esc(it.name.replace(/\s*\(.*\)$/, ""))} ${it.max}</th>`).join("")}<th class="n">합계 ${pMax()}</th><th>코멘트</th></tr></thead><tbody>` +
+      rows.slice().sort((a, b) => pOrder(a[other], b[other])).map(r => { const m = r.memo.trim();
+        return `<tr><td class="who">${esc(pName(r[other]))}<small>${esc([pTeam(r[other]), when(r.t)].filter(Boolean).join(" · "))}</small></td>${r.scores.map(v => `<td class="n">${isFinite(v) ? v : ""}</td>`).join("")}<td class="n"><b>${pSum(r)}</b></td><td class="memo${m ? "" : " none"}">${m ? esc(m) : "없음"}</td></tr>`; }).join("") + `</tbody></table>`;
+  }
+  function renderPeerView() {
+    keepView();
+    const s = student(), stage = $("stage"), msg = (b, t) => `<div class="msg"><b>${esc(b)}</b><span>${esc(t)}</span></div>`;
+    $("vbar").innerHTML = `<h2>${esc(s ? who(s) : "")}</h2>` + (prof ? (peer ? `<span class="chip ${peer.closed ? "closed" : "embed"}">${peer.closed ? "평가 마감됨" : "평가 진행 중"}</span>` : "") +
+      `<span class="spacer"></span><button class="btn" id="peerReload"${peerBusy ? " disabled" : ""}>새로 받기</button><button class="btn" id="peerRaw"${peer ? "" : " disabled"}>평가 원본 내려받기 (CSV)</button>` : "");
+    if (!prof) { $("tabs").innerHTML = ""; stage.innerHTML = msg("교수자 모드에서 볼 수 있습니다", "동료 평가의 점수와 코멘트는 교수자 모드를 켜야 보입니다."); return; }
+    if (!peer) { $("tabs").innerHTML = ""; stage.innerHTML = peerErr ? msg("동료 평가를 불러오지 못했습니다", peerErr) : msg("불러오는 중입니다", "동료 평가 내용을 받고 있습니다."); return; }
+    const G = gave(s.id), T = got(s.id), a = pGave(s.id), b = pGot(s.id), M = pMax();
+    $("tabs").innerHTML = [["준 평가", G.length], ["받은 평가", T.length]].map((x, i) => `<button class="tab" data-link="${i}" aria-pressed="${i === st.link}">${x[0]} ${x[1]}</button>`).join("");
+    if (st.link === 1) {
+      stage.innerHTML = `<div class="sheet"><dl class="facts">${fact("받은 평가", `${b.n} / ${b.of}`, "명")}${peer.items.map((it, k) => fact(it.name.replace(/\s*\(.*\)$/, "") + " 평균", b.avg[k], "/ " + it.max)).join("")}${fact("합계 평균", b.sum, "/ " + M)}${fact("받은 코멘트", b.n ? b.memos : "", "개")}</dl>` +
+        (T.length ? peerTable(T, "from", "평가한 사람") : `<p class="note">아직 받은 평가가 없습니다.</p>`) + `</div>`;
+      return;
+    }
+    const rest = peer.people.filter(p => p.code !== s.id && !G.some(r => r.to === p.code)).map(p => p.code).sort(pOrder);
+    const day = a.first && a.first.slice(0, 10) === a.last.slice(0, 10), span = !a.first ? "" : day ? `${a.first.slice(11, 16)} ~ ${a.last.slice(11, 16)}` : `${when(a.first)} ~ ${when(a.last)}`;
+    stage.innerHTML = `<div class="sheet"><dl class="facts">${fact("평가한 수", `${a.n} / ${a.of}`, "명")}${fact("코멘트 쓴 수", a.n ? `${a.memos} / ${a.n}` : "", "개")}${fact("코멘트 평균 길이", a.len, "자")}${fact("준 합계 평균", a.avg, "/ " + M)}${fact("준 합계 범위", a.n ? `${a.min} ~ ${a.max}` : "", "점")}${fact("서로 다른 합계", a.kinds, "가지")}${fact("저장한 시각", span, day ? a.first.slice(5, 10) : "")}</dl>` +
+      (G.length ? peerTable(G, "to", "평가받은 사람") : `<p class="note">아직 준 평가가 없습니다.</p>`) +
+      (rest.length ? `<p class="rest"><b>평가하지 않은 사람 ${rest.length}명</b> · ${rest.map(c => esc(pName(c))).join(" · ")}</p>` : "") + `</div>`;
+  }
   function renderView() {
+    if (st.task === "peer") return renderPeerView();
     keepView();
     const s = student(), ls = links(s, st.task), l = ls[st.link];
     const sstat = l ? statusOf(l.url) : null, why = l ? (LS.links[l.url] || {}).why || "" : "";
@@ -402,7 +497,7 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
   function renderPanel() {
     const s = student(); if (!prof || !s) { $("panel").innerHTML = ""; return; }
     const r = rec(s.id, st.task);
-    $("panel").innerHTML = st.task === "final" ? panelFinal(r) : st.task === "plan" ? panelPlan(r) : panelW10(r);
+    $("panel").innerHTML = st.task === "peer" ? panelPeer(r) : st.task === "final" ? panelFinal(r) : st.task === "plan" ? panelPlan(r) : panelW10(r);
     updateTotal();
   }
   function panelFinal(r) {
@@ -455,6 +550,13 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
       <div class="item"><div class="score"><span>점수</span><input type="number" min="0" step="0.5" inputmode="decimal" data-w10score value="${esc(r.score ?? "")}"><span class="meta">배점 미정</span></div>
         <textarea placeholder="메모" data-w10memo>${esc(r.memo || "")}</textarea></div>`;
   }
+  function panelPeer(r) {
+    const P = R.peer || {}, can = saveTasks.includes("peer"), off = can ? "" : " disabled";
+    return `<h3>${esc(P.title)}</h3><p class="src">${esc(P.source)}</p>
+      <div class="note">${esc(P.note)}</div>${can ? "" : `<div class="note">${esc(P.locked)}</div>`}
+      <div class="item"><div class="score"><span>점수</span><input type="number" min="0" step="0.5" inputmode="decimal" data-w10score value="${esc(r.score ?? "")}"${off}><span class="meta">배점 미정</span></div>
+        <textarea placeholder="메모" data-w10memo${off}>${esc(r.memo || "")}</textarea></div>`;
+  }
   function updateTotal() {
     const s = student(); if (!prof || !s) return; const r = rec(s.id, st.task);
     if (st.task === "final") {
@@ -477,7 +579,7 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
     if (sm) sm.textContent = (roster[s.id] ? s.id + " · " : "") + summary(s);
   }
   $("panel").addEventListener("input", e => {
-    const s = student(); if (!prof || !s) return; const r = rec(s.id, st.task), d = e.target.dataset, t = e.target;
+    const s = student(); if (!prof || !s || !saveTasks.includes(st.task)) return; const r = rec(s.id, st.task), d = e.target.dataset, t = e.target;
     const put = (k, id, v) => { r[k] = r[k] || {}; r[k][id] = v; };
     if (d.check !== undefined) put("checks", d.check, t.type === "checkbox" ? t.checked : t.value);
     else if (d.level !== undefined) put("level", d.level, t.value);
@@ -506,15 +608,19 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
   });
 
   /* ── 이동 ── */
-  function go() { renderHeader(); renderList(); renderView(); renderPanel(); }
+  function go() { renderHeader(); renderList(); renderView(); renderPanel(); if (st.task === "peer" && canProf && !peer && !peerBusy && !peerErr) loadPeer(); }
   function renderHeader() {
-    $("taskSeg").innerHTML = TASKS.map(([v, t]) => `<button data-task="${v}" aria-pressed="${st.task === v}">${t}</button>`).join("");
-    $("meta").textContent = `${all().length}명 중 ${all().filter(sent).length}명 제출 · 링크 점검 ${LS.checkedAt || "전"}`;
+    $("taskSeg").innerHTML = TASKS.filter(t => t[0] !== "peer" || canProf).map(([v, t]) => `<button data-task="${v}" aria-pressed="${st.task === v}">${t}</button>`).join("");
+    $("meta").textContent = st.task === "peer" ? (prof && peer ? `${all().filter(sent).length}명 평가함 · ${peer.rows.length}건 · ${peerAt} 받음` : "")
+      : `${all().length}명 중 ${all().filter(sent).length}명 제출 · 링크 점검 ${LS.checkedAt || "전"}`;
   }
-  const pick = sid => { st.sid = sid; st.link = 0; st.num = null; go(); };
+  const pick = sid => { st.sid = sid; if (st.task !== "peer") st.link = 0; st.num = null; go(); };   // 동료 평가에서는 보던 탭(준 평가·받은 평가)을 그대로 둡니다
   $("taskSeg").addEventListener("click", e => { const b = e.target.closest("[data-task]"); if (!b) return; st.task = b.dataset.task; st.link = 0; st.num = null; go(); });
   $("list").addEventListener("click", e => { const b = e.target.closest("[data-sid]"); if (b) pick(b.dataset.sid); });
-  $("vbar").addEventListener("click", e => { const b = e.target.closest("[data-w]"); if (!b) return; st.width = b.dataset.w; renderView(); });
+  $("vbar").addEventListener("click", e => {
+    if (e.target.closest("#peerReload")) return loadPeer(true);
+    if (e.target.closest("#peerRaw")) return exportPeerRaw();
+    const b = e.target.closest("[data-w]"); if (!b) return; st.width = b.dataset.w; renderView(); });
   $("tabs").addEventListener("click", e => {
     const a = e.target.closest("[data-link]"), n = e.target.closest("[data-num]");
     if (a) { st.link = +a.dataset.link; st.num = null; renderView(); }
@@ -525,10 +631,35 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
 
   /* ── 내려받기 ── */
   const csvCell = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  // 학생이 적은 글이 = + - @ 로 시작하면 표 프로그램이 수식으로 읽지 않게 앞에 ' 를 붙입니다.
+  const plain = v => /^[=+\-@]/.test(String(v ?? "")) ? "'" + v : v;
+  function download(name, head, rows) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["\ufeff" + [head, ...rows].map(r => r.map(csvCell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
+    a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  // 동료 평가 원본: 한 줄이 평가 한 건입니다(누가 누구에게 몇 점, 어떤 코멘트).
+  function exportPeerRaw() {
+    if (!prof || !peer) return;
+    const I = peer.items, man = c => { const p = pMan(c) || {}; return [c, p.no || "", p.name || "", p.group || ""]; };
+    download("제출허브-동료평가-평가원본.csv",
+      ["평가한 사람 별칭", "학번", "이름", "팀", "평가받은 사람 별칭", "학번", "이름", "팀", ...I.map(it => `${it.name} (${it.max})`), `합계 (${pMax()})`, "코멘트", "코멘트 글자 수", "저장한 시각"],
+      peer.rows.slice().sort((a, b) => pOrder(a.from, b.from) || pOrder(a.to, b.to)).map(r => [...man(r.from), ...man(r.to), ...r.scores.map(v => isFinite(v) ? v : ""), pSum(r), plain(r.memo.trim()), r.memo.trim().length, r.t]));
+  }
   $("exportCsv").onclick = () => {
     if (!prof) return;
     const idc = s => [s.id, (roster[s.id] || {}).no || "", (roster[s.id] || {}).name || ""];
     let head, rows;
+    if (st.task === "peer") {
+      // 한 줄이 한 사람입니다. 받은 결과(최종 동료 평가 점수)와 준 평가의 사실, 적어 둔 성실도 점수를 같이 싣습니다.
+      if (!peer) return;
+      const I = peer.items, M = pMax();
+      head = ["별칭", "학번", "이름", "팀", "받은 평가 수", ...I.map(it => `받은 ${it.name} 평균 (${it.max})`), `받은 합계 평균 (${M})`, "받은 코멘트 수",
+        "평가한 수", "평가할 사람 수", "코멘트 쓴 수", "코멘트 평균 글자 수", `준 합계 평균 (${M})`, "준 합계 최저", "준 합계 최고", "서로 다른 합계 가짓수", "처음 저장한 시각", "마지막 저장한 시각", "성실도 점수", "메모"];
+      rows = all().map(s => { const a = pGave(s.id), b = pGot(s.id), r = (store[s.id] || {}).peer || {};
+        return [...idc(s), pTeam(s.id), b.n, ...b.avg, b.sum, b.memos, a.n, a.of, a.memos, a.len, a.avg, a.min, a.max, a.kinds, a.first, a.last, r.score ?? "", plain(r.memo || "")]; });
+      return download("제출허브-동료평가-결과와성실도.csv", head, rows);
+    }
     if (st.task === "final") {
       const F = R.final, checks = F.items.flatMap(it => it.checks || []);
       head = ["별칭", "학번", "이름", ...F.items.flatMap(it => [`${it.name} (${it.max})`, `${it.name} 수준`]), `가산 (${F.bonusMax})`, "합계", ...checks.map(c => c.label), "제출물 수", "심화 모듈", ...F.items.map(it => `${it.name} 메모`), "종합 의견"];
@@ -549,10 +680,7 @@ try { if (sessionStorage.getItem("si-hub-token") || localStorage.getItem("si-hub
         return [...idc(s), ...W.checks.map(c => (r.checks || {})[c.id] ? "예" : ""), Object.values(n).filter(v => v === "ok").length,
           Object.keys(n).filter(k => n[k] === "bad").map(k => pad(k)).join(" "), r.score ?? "", r.memo || ""]; });
     }
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob(["﻿" + [head, ...rows].map(r => r.map(csvCell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
-    a.download = `제출허브-${{ final: "기말", plan: "기획서", w11: "11주차" }[st.task] || "10주차"}-판단내용.csv`;
-    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    download(`제출허브-${{ final: "기말", plan: "기획서", w11: "11주차" }[st.task] || "10주차"}-판단내용.csv`, head, rows);
   };
 
   /* ── 시작: 출입증이 남아 있으면 바로 들어가고, 아니면 로그인 화면 ── */
